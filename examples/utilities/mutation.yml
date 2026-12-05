@@ -1,0 +1,26 @@
+name: Mutation
+# cargo-mutants through opendeck-plugin-ci's reusable mutation.yml. Never a required check.
+# PRs: mutants in the changed lines only, report-only. Schedule and manual runs: every
+# mutant, failing below `threshold`. The report is the `mutation-report` artifact.
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/mutants.toml"
+  schedule:
+    - cron: "7 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  mutation:
+    permissions:
+      contents: read
+    uses: jfms7s/opendeck-plugin-ci/.github/workflows/mutation.yml@REPLACE_WITH_PLUGIN_CI_SHA # vX.Y.Z
+    with:
+      # max(0, floor(baseline score) - 5); set from the first full local run.
+      threshold: 0
+      apt-packages: "dbus-daemon"
