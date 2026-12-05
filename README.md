@@ -127,7 +127,7 @@ jobs:
 
 | Check | Runs when | What it does |
 | --- | --- | --- |
-| `mutation / mutation-diff` | pull requests | `cargo mutants --in-diff` on `git diff origin/<base>...HEAD`: only the mutants in the lines the PR touches. Report-only (`continue-on-error`, the mutation step stops after 25 minutes); a diff with no Rust source exits 0 with no mutants |
+| `mutation / mutation-diff` | pull requests | `cargo mutants --in-diff` on `git diff origin/<base>...HEAD`: only the mutants in the lines the PR touches. Report-only (`continue-on-error`, the mutation step stops after 25 minutes); a diff with no Rust source exits 0 with no mutants, so the job then runs `cargo mutants --list` (a real failure, not report-only) to validate `.cargo/mutants.toml` and the mutant discovery |
 | `mutation / mutation` | schedule, `workflow_dispatch` (any event but `pull_request`) | every mutant, then fails if the score is below `threshold` |
 
 Score = (caught + timeout) / (caught + timeout + missed) x 100, rounded to one decimal, read from `mutants.out/outcomes.json`; unviable mutants are left out. cargo-mutants exits 2 when a mutant is missed and 3 when one timed out: the full run accepts 0, 2 and 3 and leaves the verdict to the score check; any other code (bad arguments, a failing unmutated baseline, an internal error) fails the job. Both jobs upload `mutants.out/` as the `mutation-report` artifact (14 days; `missed.txt` lists the survivors). Builds use `-j 2` with `CARGO_BUILD_JOBS=2`. A new push to a pull request cancels its running diff job; full runs queue rather than cancel, so a manual run never cancels a scheduled one.
