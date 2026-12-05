@@ -8,7 +8,8 @@ Shared scaffolding for the `opendeck-*` plugin repos (`-claude-usage`, `-focus-l
 | `pi.css` | The property inspector stylesheet. Byte-identical at `assets/propertyInspector/pi.css` in every plugin that has a property inspector (power-profile has none). |
 | `.github/workflows/ci.yml` | Reusable CI (`workflow_call`). |
 | `.github/workflows/release.yml` | Reusable release: draft GitHub release with the bundle, `SHA256SUMS` and a build-provenance attestation. |
-| `examples/<repo>/{ci,release}.yml` | The caller workflows for each plugin repo, ready to copy (replace `REPLACE_WITH_PLUGIN_CI_SHA`). |
+| `.github/workflows/mutation.yml` | Reusable mutation testing with cargo-mutants (`workflow_call`); see "Mutation testing". |
+| `examples/<repo>/{ci,release,mutation}.yml` | The caller workflows for each plugin repo, ready to copy (replace `REPLACE_WITH_PLUGIN_CI_SHA`). |
 | `examples/dependabot.yml` | The `dependabot.yml` for a plugin repo (cargo and github-actions, monthly, grouped). |
 | `.github/workflows/check.yml` | This repo's own checks on push and PR: `scripts/lint.sh` (actionlint, shellcheck) and the `build.mjs` self test. |
 | `scripts/check-drift.sh` | Compares every plugin repo with the canonical files. |
@@ -100,6 +101,46 @@ GitHub counts a skipped required check as passing. Every job that an input can s
 | `release-notes` | `false` | the draft's notes come from `scripts/release-body.mjs` |
 
 The release needs `Cargo.toml` `version` = `assets/manifest.json` `Version` = the tag without its `v`; `build.mjs --release --tag` fails otherwise. Every `CodePaths` target must be built (`macos`/`aarch64-linux` must match the manifest). The assets are `<bin>.streamDeckPlugin` and `SHA256SUMS`, the release is a draft, and nothing here publishes it.
+
+## Mutation testing
+
+`mutation.yml` runs [cargo-mutants](https://mutants.rs/) on a plugin. It is never a required check: keep `mutation / *` out of the ruleset. The caller (`examples/<repo>/mutation.yml`) runs it on pull requests that touch `src/**`, `Cargo.toml`, `Cargo.lock` or `.cargo/mutants.toml`, on a weekly schedule, and by hand:
+
+```yaml
+on:
+  pull_request:
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", ".cargo/mutants.toml"]
+  schedule:
+    - cron: "37 2 * * 1" # staggered per repo
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  mutation:
+    permissions:
+      contents: read
+    uses: jfms7s/opendeck-plugin-ci/.github/workflows/mutation.yml@<sha>
+    with:
+      threshold: 55 # max(0, floor(baseline score) - 5)
+```
+
+| Check | Runs when | What it does |
+| --- | --- | --- |
+| `mutation / mutation-diff` | pull requests | `cargo mutants --in-diff` on `git diff origin/<base>...HEAD`: only the mutants in the lines the PR touches. Report-only (`continue-on-error`, the mutation step stops after 25 minutes); a diff with no Rust source exits 0 with no mutants |
+| `mutation / mutation` | schedule, `workflow_dispatch` (any event but `pull_request`) | every mutant, then fails if the score is below `threshold` |
+
+Score = (caught + timeout) / (caught + timeout + missed) x 100, rounded to one decimal, read from `mutants.out/outcomes.json`; unviable mutants are left out. cargo-mutants exits 2 when a mutant is missed and 3 when one timed out: the full run accepts 0, 2 and 3 and leaves the verdict to the score check; any other code (bad arguments, a failing unmutated baseline, an internal error) fails the job. Both jobs upload `mutants.out/` as the `mutation-report` artifact (14 days; `missed.txt` lists the survivors). Builds use `-j 2` with `CARGO_BUILD_JOBS=2`. A new push to a pull request cancels its running diff job; full runs queue rather than cancel, so a manual run never cancels a scheduled one.
+
+Each plugin keeps its cargo-mutants settings (`timeout_multiplier`, `exclude_globs`) in `.cargo/mutants.toml` and its baseline and threshold in its README. Pin `mutation.yml` at the same plugin-ci commit as `ci.yml` and `release.yml`: `scripts/check-drift.sh` fails when the callers pin more than one commit.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `rust-toolchain` | `1.98.1` | as in CI |
+| `cargo-mutants-version` | `27.1.0` | installed with `taiki-e/install-action` |
+| `apt-packages` | empty | apt packages the tests need (`dbus-daemon`) |
+| `threshold` | `0` | lowest passing score for the full run; the PR job never fails on it |
+| `timeout-minutes` | `120` | timeout of the full-run job |
 
 ## `build.mjs`
 

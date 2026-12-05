@@ -1,0 +1,143 @@
+name: Mutation
+# Reusable mutation testing (cargo-mutants) for the opendeck-* plugin repos. Call it
+# from a caller workflow (see README.md and examples/<repo>/mutation.yml):
+# `uses: jfms7s/opendeck-plugin-ci/.github/workflows/mutation.yml@<sha>`.
+# Never a required check.
+#
+# Jobs (a caller job named `mutation` reports them as `mutation / <job>`):
+#   mutation-diff  pull_request only: mutants in the lines the PR touches
+#                  (`cargo mutants --in-diff`), report-only
+#   mutation       any other event (schedule, workflow_dispatch): every mutant, then
+#                  fails if the score is below `threshold`
+# Score = (caught + timeout) / (caught + timeout + missed) x 100, rounded to one decimal;
+# unviable mutants are left out. Both jobs upload mutants.out as `mutation-report`.
+on:
+  workflow_call:
+    inputs:
+      rust-toolchain:
+        description: Rust toolchain for the mutation builds. Keep it equal to the caller's CI.
+        type: string
+        default: "1.98.1"
+      cargo-mutants-version:
+        type: string
+        default: "27.1.0"
+      apt-packages:
+        description: Space-separated apt packages the tests need (e.g. dbus-daemon).
+        type: string
+        default: ""
+      threshold:
+        description: Lowest acceptable mutation score (0-100) for the full run. The PR job never fails on it.
+        type: number
+        default: 0
+      timeout-minutes:
+        description: Timeout of the full-run job.
+        type: number
+        default: 120
+
+permissions: {}
+
+env:
+  # Two mutants at a time, each built with two jobs: keeps RAM in bounds.
+  CARGO_BUILD_JOBS: "2"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mutation-diff:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # A new push to the PR replaces the run in progress.
+    concurrency:
+      group: mutation-diff-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ inputs.rust-toolchain }}
+      - if: inputs.apt-packages != ''
+        name: Install apt packages
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          # shellcheck disable=SC2086 # a list of packages on purpose
+          sudo apt-get update && sudo apt-get install -y $PACKAGES
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-mutants@${{ inputs.cargo-mutants-version }}
+      # Report-only: survivors, a failed build or the step timeout never fail the PR.
+      # A diff that touches no Rust source (or no mutable line) exits 0 with no mutants.
+      - name: Mutants in the PR diff (report-only)
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git diff "origin/$BASE...HEAD" > "$RUNNER_TEMP/pr.diff"
+          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" -j 2
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: mutants.out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  mutation:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    # One full run per event and ref at a time; a manual run never cancels a scheduled one.
+    concurrency:
+      group: mutation-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ inputs.rust-toolchain }}
+      - if: inputs.apt-packages != ''
+        name: Install apt packages
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          # shellcheck disable=SC2086 # a list of packages on purpose
+          sudo apt-get update && sudo apt-get install -y $PACKAGES
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-mutants@${{ inputs.cargo-mutants-version }}
+      # cargo-mutants exits 2 when a mutant is missed and 3 when one timed out; both are
+      # normal results that the score check judges. Anything else (usage, a failing
+      # baseline, an internal error) fails the step.
+      - name: All mutants
+        run: |
+          status=0
+          cargo mutants -j 2 || status=$?
+          case "$status" in
+            0 | 2 | 3) ;;
+            *) echo "::error::cargo mutants exited $status"; exit "$status" ;;
+          esac
+      # Zero tested mutants (caught + timeout + missed = 0) scores 0 and fails any threshold above 0, on purpose.
+      - name: Mutation score against the threshold
+        env:
+          THRESHOLD: ${{ inputs.threshold }}
+        run: |
+          jq -e --argjson t "$THRESHOLD" '
+            ((.caught + .timeout) / ([.caught + .timeout + .missed, 1] | max) * 100) as $s
+            | ($s * 10 | round / 10) as $s | "mutation score \($s) (threshold \($t))" | debug | $s >= $t' mutants.out/outcomes.json
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: mutants.out/
+          if-no-files-found: ignore
+          retention-days: 14
