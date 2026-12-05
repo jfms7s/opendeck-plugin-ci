@@ -27,7 +27,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/.github/workflows"
 git init -q "$tmp" # actionlint finds the project root by its .git
-cp .github/workflows/ci.yml .github/workflows/release.yml "$tmp/.github/workflows/"
+cp .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/mutation.yml "$tmp/.github/workflows/"
 for example in examples/*/*.yml; do
 	repo=$(basename "$(dirname "$example")")
 	sed -E 's|jfms7s/opendeck-plugin-ci/(\.github/workflows/[a-z-]+\.yml)@[^[:space:]]+|./\1|' "$example" >"$tmp/.github/workflows/$repo-$(basename "$example")"
