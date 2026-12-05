@@ -9,7 +9,7 @@ name: Mutation
 #                  (`cargo mutants --in-diff`), report-only
 #   mutation       any other event (schedule, workflow_dispatch): every mutant, then
 #                  fails if the score is below `threshold`
-# Score = (caught + timeout) / (caught + timeout + missed) x 100, one decimal;
+# Score = (caught + timeout) / (caught + timeout + missed) x 100, rounded to one decimal;
 # unviable mutants are left out. Both jobs upload mutants.out as `mutation-report`.
 on:
   workflow_call:
@@ -50,7 +50,7 @@ jobs:
       contents: read
     # A new push to the PR replaces the run in progress.
     concurrency:
-      group: mutation-diff-${{ github.workflow }}-${{ github.ref }}
+      group: mutation-diff-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,13 +126,14 @@ jobs:
             0 | 2 | 3) ;;
             *) echo "::error::cargo mutants exited $status"; exit "$status" ;;
           esac
+      # Zero tested mutants (caught + timeout + missed = 0) scores 0 and fails any threshold above 0, on purpose.
       - name: Mutation score against the threshold
         env:
           THRESHOLD: ${{ inputs.threshold }}
         run: |
           jq -e --argjson t "$THRESHOLD" '
             ((.caught + .timeout) / ([.caught + .timeout + .missed, 1] | max) * 100) as $s
-            | ($s * 10 | floor / 10) as $s | "mutation score \($s) (threshold \($t))" | debug | $s >= $t' mutants.out/outcomes.json
+            | ($s * 10 | round / 10) as $s | "mutation score \($s) (threshold \($t))" | debug | $s >= $t' mutants.out/outcomes.json
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
