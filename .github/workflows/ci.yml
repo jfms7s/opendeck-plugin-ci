@@ -419,7 +419,7 @@ jobs:
           path: .quality
         continue-on-error: true
       - name: Code quality (report-only)
-        uses: jfms7s/eng-metrics-lab/action@961b196f18ec58c1fc42cdd0e7e000094a39f545 # v0.4.0
+        uses: jfms7s/eng-metrics-lab/action@363c61b9bb11a3dee06d0259a2eae477403cad61 # v0.4.0 + pinned upload-artifact (main, #9)
         continue-on-error: true
 
   # A required status check that is skipped counts as passing. `required-jobs`
