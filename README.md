@@ -37,7 +37,7 @@ A job that calls a reusable workflow reports each called job as `<caller job> / 
 | `ci / aarch64` | `aarch64: true` | the aarch64 Linux cross build: `cargo check`, or (with `aarch64-check`) a release build started under qemu |
 | `ci / macos` | `macos: true` (default) | native Apple Silicon: clippy, tests, PI tests, release build, `macos-check` (signature, arm64, start-up), `node build.mjs aarch64-apple-darwin` |
 | `ci / audit` | `audit` set; the only job on a scheduled run | `cargo audit` or `cargo deny check <deny-checks>` |
-| `ci / quality` | `quality: true` (default) | report-only eng-metrics-lab |
+| `ci / quality` | `quality: true` (default) | report-only eng-metrics-lab. The job has `continue-on-error: true`, so a failure anywhere in it (even an action that cannot be resolved) never fails the run. When the eng-metrics-lab step fails (a failed ratchet or a broken action; its log says which), a following step writes a warning annotation and a line in the job summary |
 | `ci / gate` | PRs, pushes (not scheduled runs) | fails when a job listed in `required-jobs` was skipped or did not succeed; see "Skipped is green" |
 
 Scheduled runs (a caller `schedule:` trigger) run only `audit`. The release workflow reports `release / verify`, `release / build-linux`, `release / build-macos`, `release / package` and `release / publish`.
