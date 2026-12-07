@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { callerWith, compareCallers, compareFiles, parseYaml, sharedInputs } from "../scripts/compare-callers.mjs";
+import { CI_ONLY, RENAMED, callerWith, compareCallers, compareFiles, parseYaml, sharedInputs } from "../scripts/compare-callers.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(repo, "scripts", "compare-callers.mjs");
@@ -80,6 +80,16 @@ describe("the YAML reader", () => {
 		}
 	});
 
+	test("reads ~, null and an empty value alike, as null; a quoted 'null' stays text", () => {
+		assert.deepEqual({ ...parseYaml("a: ~\nb: null\nc: NULL\nd:\ne: 'null'\nf: ~x\n") }, { a: null, b: null, c: null, d: null, e: "null", f: "~x" });
+	});
+
+	test("a null with: value is an error, not a default", () => {
+		for (const value of ["~", "null", ""]) {
+			assert.throws(() => callerWith(caller("ci.yml", [`macos: ${value}`.trimEnd()]), "ci.yml"), /input macos is null/, value);
+		}
+	});
+
 	test("reads the shared workflows of this repo", () => {
 		for (const file of ["ci.yml", "release.yml", "mutation.yml", "check.yml"]) {
 			assert.ok(parseYaml(readFileSync(join(repo, ".github", "workflows", file), "utf8")).jobs, file);
@@ -96,6 +106,12 @@ describe("sharedInputs", () => {
 			off: { type: "boolean", default: "false" },
 			version: { type: "string", default: "1.98.1" },
 		});
+	});
+
+	test("a null default is an error; a missing one is not", () => {
+		for (const value of ["~", "null", ""]) {
+			assert.throws(() => sharedInputs(shared(["flag:", "  type: boolean", `  default: ${value}`.trimEnd()])), /input flag: default is null/, value);
+		}
 	});
 
 	test("macos-test defaults to true in the shared release.yml", () => {
@@ -147,6 +163,37 @@ describe("compareCallers", () => {
 
 	test("an input the shared workflow does not declare is reported", () => {
 		assert.deepEqual(compare({}, { "macos-tests": "true" }), ["macos-tests: release.yml passes an input the shared release.yml does not declare"]);
+	});
+
+	test("every CI input is either CI-only or one the release declares", () => {
+		for (const name of ciInputs.keys()) {
+			assert.ok(CI_ONLY.has(name) !== releaseInputs.has(RENAMED[name] ?? name), name);
+		}
+	});
+
+	// The shared release.yml at an older pin: without the CI checks it gained later, macos-test off by default.
+	const without = (...names) => new Map([...releaseInputs].filter(([name]) => !names.includes(name)));
+	const oldRelease = without("clippy-darwin", "test-extra", "macos-extra", "macos-test-args", "check-aarch64").set("macos-test", { type: "boolean", default: "false" });
+	const compareOld = (ciWith, releaseWith) => compareCallers({ ciInputs, releaseInputs: oldRelease, ciWith, releaseWith });
+
+	test("a check CI runs that the pinned release.yml cannot run is reported", () => {
+		assert.deepEqual(compareOld({ "test-extra": "true", "clippy-darwin": "true", aarch64: "true", "aarch64-check": "y {bin}", msrv: "1.88.0", coverage: "false" }, { "aarch64-linux": "true", "macos-test": "true" }), [
+			'clippy-darwin: ci.yml true, but the shared release.yml it pins has no clippy-darwin input: the release cannot run it',
+			'test-extra: ci.yml "true", but the shared release.yml it pins has no test-extra input: the release cannot run it',
+			'aarch64-check/check-aarch64: ci.yml "y {bin}", but the shared release.yml it pins has no check-aarch64 input: the release cannot run it',
+		]);
+	});
+
+	test("an input the pinned release.yml lacks is fine while CI leaves it off", () => {
+		assert.deepEqual(compareOld({ "test-extra": "", "clippy-darwin": "false" }, { "macos-test": "true" }), []);
+	});
+
+	test("an older pin's macos-test default counts", () => {
+		assert.deepEqual(compareOld({}, {}), ["macos-test: release.yml false (default) while ci.yml runs the macos job: the release must test on macOS what CI tests"]);
+	});
+
+	test("a pinned release.yml with no macos-test cannot test on macOS", () => {
+		assert.deepEqual(compareCallers({ ciInputs, releaseInputs: without("macos-test"), ciWith: {}, releaseWith: {} }), ["macos-test: the shared release.yml it pins has no macos-test input while ci.yml runs the macos job: the release must test on macOS what CI tests"]);
 	});
 });
 

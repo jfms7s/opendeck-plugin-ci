@@ -94,7 +94,7 @@ on:
         type: string
         default: ""
       check-aarch64:
-        description: "Command run on the aarch64 Linux binary under qemu (template {bin}); empty skips it."
+        description: "Command run on the aarch64 Linux binary under qemu (templates {bin}, {triple}, as CI's aarch64-check); empty skips it."
         type: string
         default: ""
       release-notes:
@@ -185,8 +185,8 @@ jobs:
           toolchain: ${{ inputs.rust-toolchain }}
           components: clippy
           targets: aarch64-apple-darwin
-      - if: inputs.pi-tests != ''
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # Always, as in CI's macos job: macos-extra may run node too.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
           node-version-file: ${{ inputs.node-version-file }}
@@ -264,7 +264,10 @@ jobs:
         name: Start the aarch64 binary under qemu (it links and runs)
         env:
           CHECK: ${{ inputs.check-aarch64 }}
-        run: bash -euo pipefail -c "${CHECK//\{bin\}/target/aarch64-unknown-linux-gnu/release/$BIN}"
+        # The same templates as CI's aarch64-check, so the two values can be equal.
+        run: |
+          check="${CHECK//\{bin\}/target/aarch64-unknown-linux-gnu/release/$BIN}"
+          bash -euo pipefail -c "${check//\{triple\}/aarch64-unknown-linux-gnu}"
       # Nothing may ship that is not the architecture it is named for.
       - name: Check each binary's architecture
         run: |

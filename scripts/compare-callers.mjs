@@ -6,15 +6,19 @@
 //   node scripts/compare-callers.mjs <shared ci.yml> <shared release.yml> <caller ci.yml> <caller release.yml>
 //
 // Prints one line per differing input and exits 1 when there is any, 2 when a
-// file cannot be read. scripts/check-drift.sh runs it for every plugin repo; the
-// shared workflows come from its --canonical-ref, so the input lists and their
-// defaults are never hard-coded here.
+// file cannot be read. scripts/check-drift.sh runs it for every plugin repo
+// with the shared ci.yml and release.yml at the commits the two callers pin,
+// so the input lists and their defaults are never hard-coded here (only which
+// CI inputs the release deliberately lacks, CI_ONLY).
 //
 // No dependency and no YAML library: the reader below handles the block YAML
 // the workflows use (nested mappings, plain, quoted and `|` block scalars,
 // comments). Sequences and flow collections are skipped as opaque values; a
 // construct it does not handle (anchors, tags, `>` and multi-line plain or
-// quoted scalars) is an error, never a silent misread.
+// quoted scalars) is an error, never a silent misread. A plain `~` or `null`
+// (any case) reads as null, like an empty value; a null `with:` value or
+// `default:` is an error, since what GitHub makes of it is not this reader's
+// guess. Plain scalars are otherwise text: `1.10` and `1.1` differ.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +29,24 @@ export const RENAMED = {
 	aarch64: "aarch64-linux",
 	"aarch64-check": "check-aarch64",
 };
+
+// CI inputs the release deliberately has no counterpart for: jobs and settings
+// the release's own build does instead (bundle, aarch64 cross build), or that a
+// release never wants (cache, coverage, MSRV, quality, the gate). Any other CI
+// input the pinned release.yml lacks is drift when CI turns it on.
+export const CI_ONLY = new Set([
+	"rust-cache",
+	"coverage",
+	"cargo-llvm-cov-version",
+	"bundle",
+	"bundle-target",
+	"bundle-lto",
+	"release-notes-check",
+	"msrv",
+	"msrv-macos",
+	"quality",
+	"required-jobs",
+]);
 
 // Shared inputs whose values may differ, each with its reason.
 export const EXCEPTIONS = {
@@ -42,6 +64,8 @@ export class Opaque {
 }
 
 const BLANK_OR_COMMENT = /^\s*(#.*)?$/;
+// The plain scalars YAML reads as null (an empty value is null too).
+const NULLS = new Set(["~", "null", "Null", "NULL"]);
 // The one-character escapes of a double-quoted scalar.
 const ESCAPES = { 0: "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\v", f: "\f", r: "\r", e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\u0085", _: " ", L: " ", P: " " };
 
@@ -190,7 +214,7 @@ function parseValue(lines, i, indent, rest) {
 	const value = rest.replace(/\s+#.*$/, "").trimEnd();
 	const j = skipBlank(lines, i + 1);
 	if (j < lines.length && indentOf(lines[j]) > indent) fail(j, "multi-line plain scalars are not supported");
-	return { value, next: i + 1 };
+	return { value: NULLS.has(value) ? null : value, next: i + 1 };
 }
 
 function parseMapping(lines, i, indent) {
@@ -213,8 +237,8 @@ function parseMapping(lines, i, indent) {
 }
 
 // Parses the block-YAML subset described at the top of this file into nested
-// null-prototype objects: a scalar is a string, an empty value null, a
-// sequence or flow collection an Opaque.
+// null-prototype objects: a scalar is a string, an empty value, `~` or `null`
+// is null, a sequence or flow collection an Opaque.
 export function parseYaml(text) {
 	const lines = text.split(/\r?\n/);
 	lines.forEach((l, n) => {
@@ -231,9 +255,10 @@ export function parseYaml(text) {
 const isMapping = (v) => v !== null && typeof v === "object" && !(v instanceof Opaque);
 
 // A caller's value as the shared workflow sees it: booleans compare by value
-// (`true` = "true"), everything else as text.
+// (`true` = "true"), everything else as text. Undefined (no default) is the
+// type's empty value.
 function normalize(type, value) {
-	if (value === null || value === undefined) return type === "boolean" ? "false" : type === "number" ? "0" : "";
+	if (value === undefined) return type === "boolean" ? "false" : type === "number" ? "0" : "";
 	return type === "boolean" ? value.toLowerCase() : value;
 }
 
@@ -245,7 +270,10 @@ export function sharedInputs(text) {
 	const out = new Map();
 	for (const [name, spec] of Object.entries(inputs)) {
 		const type = (isMapping(spec) && spec.type) || "string";
-		out.set(name, { type, default: normalize(type, isMapping(spec) ? spec.default : null) });
+		const fallback = isMapping(spec) ? spec.default : undefined;
+		if (fallback === null) throw new Error(`input ${name}: default is null (write the value, or leave default out)`);
+		if (fallback !== undefined && typeof fallback !== "string") throw new Error(`input ${name}: default is not a scalar`);
+		out.set(name, { type, default: normalize(type, fallback) });
 	}
 	return out;
 }
@@ -263,7 +291,8 @@ export function callerWith(text, workflow) {
 	if (!isMapping(job.with)) throw new Error(`job ${name}: \`with:\` is not a block mapping`);
 	const out = {};
 	for (const [key, value] of Object.entries(job.with)) {
-		if (value !== null && typeof value !== "string") throw new Error(`job ${name}: input ${key} is not a scalar`);
+		if (value === null) throw new Error(`job ${name}: input ${key} is null (write the value, or leave the input out for its default)`);
+		if (typeof value !== "string") throw new Error(`job ${name}: input ${key} is not a scalar`);
 		out[key] = value;
 	}
 	return out;
@@ -290,20 +319,29 @@ export function compareCallers({ ciInputs, releaseInputs, ciWith, releaseWith })
 	}
 	for (const ciName of ciInputs.keys()) {
 		const releaseName = RENAMED[ciName] ?? ciName;
-		if (!releaseInputs.has(releaseName)) continue;
+		const label = ciName === releaseName ? ciName : `${ciName}/${releaseName}`;
 		const ci = effective(ciInputs, ciWith, ciName);
+		if (!releaseInputs.has(releaseName)) {
+			// An older pinned release.yml may lack a check CI has: drift once CI
+			// turns it on (anything but empty or false), as the release cannot run it.
+			if (!CI_ONLY.has(ciName) && ci.value !== "" && ci.value !== "false") {
+				lines.push(`${label}: ci.yml ${ci.shown}, but the shared release.yml it pins has no ${releaseName} input: the release cannot run it`);
+			}
+			continue;
+		}
 		const release = effective(releaseInputs, releaseWith, releaseName);
 		if (ci.value === release.value || EXCEPTIONS[releaseName]?.allowed(ci.value, release.value)) continue;
-		const label = ciName === releaseName ? ciName : `${ciName}/${releaseName}`;
 		lines.push(`${label}: ci.yml ${ci.shown}, release.yml ${release.shown}`);
 	}
 	// macos-test has no CI twin (CI always tests in its macos job): a release
 	// that builds on macOS without testing there skips what CI runs.
-	if (ciInputs.has("macos") && releaseInputs.has("macos-test")) {
-		const macos = effective(ciInputs, ciWith, "macos");
-		const macosTest = effective(releaseInputs, releaseWith, "macos-test");
-		if (macos.value === "true" && macosTest.value === "false") {
-			lines.push(`macos-test: release.yml ${macosTest.shown} while ci.yml runs the macos job: the release must test on macOS what CI tests`);
+	if (ciInputs.has("macos") && effective(ciInputs, ciWith, "macos").value === "true") {
+		const reason = "while ci.yml runs the macos job: the release must test on macOS what CI tests";
+		if (!releaseInputs.has("macos-test")) {
+			lines.push(`macos-test: the shared release.yml it pins has no macos-test input ${reason}`);
+		} else {
+			const macosTest = effective(releaseInputs, releaseWith, "macos-test");
+			if (macosTest.value === "false") lines.push(`macos-test: release.yml ${macosTest.shown} ${reason}`);
 		}
 	}
 	return lines;

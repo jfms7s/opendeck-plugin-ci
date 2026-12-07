@@ -8,9 +8,10 @@
 #                    parent of this repo's checkout)
 #   --ref            what to read in each plugin repo (default: origin/main, so a
 #                    stale or dirty working tree can't hide drift)
-#   --canonical-ref  what to read in this repo for build.mjs, pi.css and the
-#                    shared ci.yml and release.yml (default: origin/main; use
-#                    HEAD to check a change before it is merged)
+#   --canonical-ref  what to read in this repo for build.mjs and pi.css
+#                    (default: origin/main; use HEAD to check a change before
+#                    it is merged). The shared ci.yml and release.yml are read
+#                    at the commits the callers pin instead.
 #   --no-fetch       skip the `git fetch` of this repo and of every plugin repo
 #                    that is done first (a failed fetch is an error, since the
 #                    comparison would be against a stale ref)
@@ -27,12 +28,24 @@
 #
 # It also compares each repo's release caller with its CI caller
 # (scripts/compare-callers.mjs, which needs node): every input both shared
-# workflows declare, read from --canonical-ref with its default, must have the
-# same value in .github/workflows/release.yml as in .github/workflows/ci.yml,
-# so a release runs what CI runs. It prints one line per differing input and
-# exits 1. The release's older names are mapped (CI macos-check = release
-# check-macos, aarch64 = aarch64-linux, aarch64-check = check-aarch64), and the
-# named exceptions are in compare-callers.mjs (EXCEPTIONS, and macos-test).
+# workflows declare, with its default, must have the same value in
+# .github/workflows/release.yml as in .github/workflows/ci.yml, so a release
+# runs what CI runs. Each shared workflow is read at the commit its caller
+# pins (the @<ref> of its `uses:` line), from this repo's object store: a pin
+# that is not there (not fetched, or no such commit) is drift, never a
+# fallback. A CI input the pinned release.yml does not declare is drift when
+# CI turns it on (not empty or false), unless it is CI-only (CI_ONLY in
+# compare-callers.mjs): the release cannot run it at that pin. The release's
+# older names are mapped (CI macos-check = release check-macos, aarch64 =
+# aarch64-linux, aarch64-check = check-aarch64), and the named exceptions are
+# in compare-callers.mjs (EXCEPTIONS, and macos-test). It prints one line per
+# differing input under the repo's row and exits 1; a caller or pinned shared
+# workflow the reader rejects is one `cannot compare:` line naming the file by
+# its repo and path, and exits 1 too.
+#
+# Exit status: 0 when nothing differs, 1 on any drift (above) or failed fetch,
+# 2 on a usage error or a missing prerequisite (an unknown option, no
+# --canonical-ref or its build.mjs/pi.css in this repo, no node).
 set -euo pipefail
 
 # Plugin repos that legitimately have no property inspector, hence no pi.css.
@@ -112,18 +125,12 @@ printf 'canonical  build.mjs %s  pi.css %s  (%s)\n' "$canonical_build" "$canonic
 command -v node >/dev/null || { echo "node is not on PATH: it compares the release and CI callers" >&2; exit 2; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-# The shared workflows' inputs and defaults come from the canonical ref too.
-for workflow in ci release; do
-	if ! git -C "$here" show "$canonical_ref:.github/workflows/$workflow.yml" >"$tmp/shared-$workflow.yml" 2>/dev/null; then
-		echo "$canonical_ref has no .github/workflows/$workflow.yml in $here" >&2
-		exit 2
-	fi
-done
 
 # The inputs where <repo>'s release caller differs from its CI caller at $ref,
-# one line each; nothing when they agree or when neither calls plugin-ci.
+# one line each; nothing when they agree or when neither calls plugin-ci. Each
+# caller is compared with the shared workflow at the commit it pins.
 caller_drift() {
-	local repo=$1 calls=$2 called=""
+	local repo=$1 name=$2 calls=$3 called=""
 	case ",$calls" in *,ci.yml@*) called=ci ;; esac
 	case ",$calls" in *,release.yml@*) called="$called release" ;; esac
 	case $called in
@@ -131,18 +138,39 @@ caller_drift() {
 	"ci release") ;;
 	*) echo "only one of the shared ci.yml and release.yml is called: the release cannot be compared with CI"; return 0 ;;
 	esac
-	local workflow
+	local workflow file pin
+	local -a labels=()
 	for workflow in ci release; do
-		if ! git -C "$repo" show "$ref:.github/workflows/$workflow.yml" >"$tmp/caller-$workflow.yml" 2>/dev/null; then
-			echo "no .github/workflows/$workflow.yml at $ref: the release cannot be compared with CI"
+		file=.github/workflows/$workflow.yml
+		if ! git -C "$repo" show "$ref:$file" >"$tmp/caller-$workflow.yml" 2>/dev/null; then
+			echo "no $file at $ref: the release cannot be compared with CI"
 			return 0
 		fi
+		# The @<ref> of the caller's `uses:` line: exactly one, a SHA or a tag.
+		pin=$(sed -n -E "s|^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*['\"]?jfms7s/opendeck-plugin-ci/\\.github/workflows/$workflow\\.yml@([^[:space:]'\"#]+).*|\\2|p" "$tmp/caller-$workflow.yml" | sort -u)
+		case $pin in
+		"" | *$'\n'*) echo "$file does not call the shared $workflow.yml at exactly one plugin-ci commit: the release cannot be compared with CI"; return 0 ;;
+		-* | *[!0-9A-Za-z._/-]*) echo "$file pins plugin-ci at $pin, which is not a git ref: the release cannot be compared with CI"; return 0 ;;
+		esac
+		if ! git -C "$here" rev-parse --verify -q "$pin^{commit}" >/dev/null; then
+			echo "$workflow.yml pins plugin-ci $pin, which is not a commit in $here (not fetched, or no such commit): the release cannot be compared with CI"
+			return 0
+		fi
+		if ! git -C "$here" show "$pin:$file" >"$tmp/shared-$workflow.yml" 2>/dev/null; then
+			echo "plugin-ci $pin, which $file pins, has no $file: the release cannot be compared with CI"
+			return 0
+		fi
+		labels+=("$tmp/caller-$workflow.yml" "$name:$file" "$tmp/shared-$workflow.yml" "opendeck-plugin-ci@$pin:$file")
 	done
-	local out
-	if out=$(node "$here/scripts/compare-callers.mjs" "$tmp/shared-ci.yml" "$tmp/shared-release.yml" "$tmp/caller-ci.yml" "$tmp/caller-release.yml" 2>&1); then
-		return 0
-	fi
-	echo "${out:-compare-callers.mjs failed without a message}"
+	local out rc=0 i
+	# Exit 1: one line per differing input; exit 2: a file the reader rejects.
+	out=$(node "$here/scripts/compare-callers.mjs" "$tmp/shared-ci.yml" "$tmp/shared-release.yml" "$tmp/caller-ci.yml" "$tmp/caller-release.yml" 2>&1) || rc=$?
+	[ "$rc" != 0 ] || return 0
+	# Name the files by where they come from, not by their temp copies.
+	for ((i = 0; i < ${#labels[@]}; i += 2)); do out=${out//"${labels[i]}"/"${labels[i + 1]}"}; done
+	[ -n "$out" ] || out="compare-callers.mjs failed (exit $rc) without a message"
+	[ "$rc" = 1 ] || out="cannot compare: $out"
+	echo "$out"
 }
 
 pins=()
@@ -169,7 +197,7 @@ for name in "${repos[@]}"; do
 	else
 		calls="no reusable workflow"
 	fi
-	drift=$(caller_drift "$repo" "$calls")
+	drift=$(caller_drift "$repo" "$name" "$calls")
 	[ -z "$drift" ] || mark=DRIFT
 	printf '%-24s build.mjs %-12s pi.css %-12s %s  [%s]\n' "$name" "$build" "$pi" "$calls" "$mark"
 	if [ -n "$drift" ]; then
