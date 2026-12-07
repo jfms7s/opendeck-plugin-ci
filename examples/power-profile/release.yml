@@ -16,6 +16,7 @@ jobs:
       attestations: write
     uses: jfms7s/opendeck-plugin-ci/.github/workflows/release.yml@REPLACE_WITH_PLUGIN_CI_SHA # vX.Y.Z
     with:
+      # The same values as ci.yml (scripts/check-drift.sh compares them).
       apt-packages: "dbus-daemon"
       audit: "cargo-deny"
       macos: false

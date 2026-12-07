@@ -12,9 +12,12 @@ Shared scaffolding for the `opendeck-*` plugin repos (`-claude-usage`, `-focus-l
 | `examples/<repo>/{ci,release,mutation}.yml` | The caller workflows for each plugin repo, ready to copy (replace `REPLACE_WITH_PLUGIN_CI_SHA`). |
 | `examples/dependabot.yml` | The `dependabot.yml` for a plugin repo (cargo and github-actions, monthly, grouped). |
 | `.github/workflows/check.yml` | This repo's own checks on push and PR: `scripts/lint.sh` (actionlint, shellcheck) and the `build.mjs` self test. |
-| `scripts/check-drift.sh` | Compares every plugin repo with the canonical files. |
+| `scripts/check-drift.sh` | Compares every plugin repo with the canonical files, and each repo's release caller with its CI caller. |
+| `scripts/compare-callers.mjs` | The release-vs-CI caller comparison `check-drift.sh` runs (dependency-free Node, with its own small YAML reader). |
 | `scripts/lint.sh` | actionlint (workflows and the example callers) and shellcheck, with the tools on `PATH`. |
 | `tests/build.test.mjs` | Self test of `build.mjs`'s consistency checks against fixture plugin repos (`node --test tests/*.test.mjs`). |
+| `tests/compare-callers.test.mjs` | Tests of `compare-callers.mjs`, including that every example `release.yml` passes what its `ci.yml` passes. |
+| `tests/check-drift.test.mjs` | End-to-end tests of `check-drift.sh`'s caller comparison against throwaway git repos. |
 
 ## Adopting it in a plugin repo
 
@@ -89,15 +92,24 @@ GitHub counts a skipped required check as passing. Every job that an input can s
 
 ## `release.yml` inputs
 
+A tag can point at a commit that never ran CI, so the release runs what CI's `test`, `macos` and `audit` jobs run: `verify` runs fmt, clippy, the tests, the optional `aarch64-apple-darwin` clippy, the PI tests, `test-extra` and the advisory scan; `build-macos` runs clippy, the tests (with `macos-test-args`), `macos-extra` and the PI tests before the release build. Not repeated: `msrv`, `msrv-macos`, coverage and `quality`, and the `bundle` and `aarch64` jobs, whose work the release's own build and package jobs do. The release never uses a build cache.
+
+The inputs that both workflows have carry CI's names, so the release caller's `with:` repeats the CI caller's values (`scripts/check-drift.sh` fails when they differ, see "Keeping the copies identical"). Three older names stay: CI's `macos-check`, `aarch64` and `aarch64-check` are `check-macos`, `aarch64-linux` and `check-aarch64` here.
+
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `rust-toolchain`, `node-version`, `node-version-file` | as in CI | keep equal to the caller's CI |
-| `apt-packages`, `pi-tests` | empty | apt packages and PI tests for `verify` |
-| `audit`, `cargo-audit-version`, `deny-checks` | empty, `0.22.2`, `advisories` | advisory scan in `verify` (a tag can point at a commit that never ran CI) |
-| `macos`, `macos-runner`, `macos-test` | `true`, `macos-15`, `false` | build the macOS binary natively; run its tests there |
+| `apt-packages` | empty | apt packages for `verify` |
+| `clippy-darwin` | `false` | also clippy `aarch64-apple-darwin` in `verify`, as CI's `test` job |
+| `pi-tests` | empty | PI tests glob, run in `verify` and `build-macos` |
+| `test-extra` | empty | bash run in `verify` after the tests, as CI's `test` job |
+| `audit`, `cargo-audit-version`, `deny-checks` | empty, `0.22.2`, `advisories` | advisory scan in `verify` |
+| `macos`, `macos-runner` | `true`, `macos-15` | build the macOS binary natively (clippy always runs there) |
+| `macos-test`, `macos-test-args` | `true`, empty | run `cargo test --locked <macos-test-args>` natively before building; keep it on whenever CI's `macos` is |
+| `macos-extra` | empty | bash run in `build-macos` after the tests (its step times out after 5 minutes), as CI's `macos` job |
 | `check-macos` | empty | command (template `{bin}`) run on the native binary; `package` also checks it is an arm64 Mach-O |
 | `aarch64-linux` | `false` | cross-build the aarch64 Linux binary |
-| `check-x86_64`, `check-aarch64` | empty | commands (template `{bin}`) run on the Linux binaries (the aarch64 one under qemu). A binary whose check is unset is built and architecture-checked but never started: claude-usage sets no `check-x86_64` or `check-aarch64`, so its Linux binaries are not run in the release (its CI `aarch64` job only runs `cargo check`) |
+| `check-x86_64`, `check-aarch64` | empty | commands (template `{bin}`; `check-aarch64` also `{triple}`, `aarch64-unknown-linux-gnu`, as CI's `aarch64-check`) run on the Linux binaries (the aarch64 one under qemu). A binary whose check is unset is built and architecture-checked but never started: claude-usage sets no `check-x86_64` or `check-aarch64`, so its Linux binaries are not run in the release (its CI `aarch64` job only runs `cargo check`) |
 | `release-notes` | `false` | the draft's notes come from `scripts/release-body.mjs` |
 
 The release needs `Cargo.toml` `version` = `assets/manifest.json` `Version` = the tag without its `v`; `build.mjs --release --tag` fails otherwise. Every `CodePaths` target must be built (`macos`/`aarch64-linux` must match the manifest). The assets are `<bin>.streamDeckPlugin` and `SHA256SUMS`, the release is a draft, and nothing here publishes it.
@@ -171,4 +183,15 @@ scripts/check-drift.sh --no-fetch           # skip the fetches
 
 It fetches this repo and every plugin repo first (a failed fetch is an error), then prints the sha256 prefix of every plugin's `build.mjs` and `pi.css` beside the canonical ones, both read from git refs rather than working trees, which reusable workflows each repo calls and at which SHA. It exits 1 on any difference, on a deleted or renamed `build.mjs` or `pi.css` (shown as `missing`; only repos in the script's `NO_PI` list, today power-profile, may lack `pi.css`), or if the callers pin more than one plugin-ci commit. To change a shared file: change it here, then copy it to the six repos in one PR each.
 
-`scripts/lint.sh` runs actionlint and shellcheck locally; `node --test tests/*.test.mjs` runs the `build.mjs` self test. `check.yml` runs both on every push and PR.
+It also compares each plugin's `.github/workflows/release.yml` caller with its `ci.yml` caller at `--ref` (with `scripts/compare-callers.mjs`, so it needs `node`). For every input both shared workflows declare (by name, or through the three older names above), the release value must equal the CI value; an input a caller leaves out counts as its default. The input lists and defaults are those of the shared workflows at the commits the callers pin (the `@<ref>` of each caller's `uses:` line, read from this checkout's object store), not at `--canonical-ref`, so a plugin is judged by what its next tag would really run. A pin that is not in this checkout (not fetched, or no such commit) is drift for that plugin, never a fallback. Each differing input is one `release vs ci:` line under the repo's row, and the script exits 1. Named exceptions (in `compare-callers.mjs`):
+
+- `check-aarch64` may be set when CI has no `aarch64-check`: the release may start the aarch64 binary that CI only cross-checks.
+- `macos-test` has no CI twin, but a release must not leave it `false` (or pin a `release.yml` without it) while CI's `macos` is on, since CI always tests on macOS.
+
+A CI input that the pinned `release.yml` does not declare at all is drift when the CI caller turns it on (any value but empty or `false`, default included): the release cannot run that check at that pin, so bump the release pin. The CI-only inputs, which the release deliberately lacks (`rust-cache`, `coverage`, `cargo-llvm-cov-version`, `bundle`, `bundle-target`, `bundle-lto`, `release-notes-check`, `msrv`, `msrv-macos`, `quality`, `required-jobs`), are `CI_ONLY` in `compare-callers.mjs`; a test fails when a CI input is neither CI-only nor declared by `release.yml`. A caller that passes an input its shared workflow does not declare is reported too, and so is a repo that calls only one of the two shared workflows.
+
+The `with:` values may be plain, quoted or `|` block scalars. Anything the reader does not handle (anchors, aliases, tags, `>`, multi-line plain or quoted scalars) is an error rather than a misread, and so is a null `with:` value or `default:` (empty, `~` or `null`), since what GitHub makes of it is not the reader's guess. Other plain scalars compare as text (`1.10` and `1.1` differ). A file the reader rejects is one `cannot compare:` line naming it by repo and path (e.g. `opendeck-synology:.github/workflows/release.yml: line 12: ...`).
+
+Exit status: 0 when nothing differs; 1 on any drift, including a pin that is not here, a caller the reader rejects, and a failed fetch; 2 on a usage error or a missing prerequisite (an unknown option, a `--canonical-ref` without `build.mjs` or `pi.css`, no `node`).
+
+`scripts/lint.sh` runs actionlint and shellcheck locally; `node --test tests/*.test.mjs` runs the `build.mjs` self test, the caller comparison tests (the examples included) and the end-to-end `check-drift.sh` tests. `check.yml` runs both on every push and PR.
