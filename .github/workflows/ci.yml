@@ -9,7 +9,9 @@ name: CI
 #   aarch64   the aarch64 Linux cross build the release ships
 #   macos     native Apple Silicon: clippy, tests, release build, signature/start-up check, bundle
 #   audit     RustSec advisories (cargo-audit or cargo-deny); the only job on a scheduled run
-#   quality   eng-metrics-lab report (report-only)
+#   quality   eng-metrics-lab report (report-only: job-level continue-on-error, so it never fails
+#             the run; a failed eng-metrics-lab step shows as a warning and a job summary line)
+#             (the `ci / quality` check itself can still show as failed: never require it)
 #   gate      fails when a job named in `required-jobs` was skipped or did not succeed (a skipped
 #             required check is green to GitHub, so an input that switches a job off would otherwise
 #             silently remove its protection)
@@ -402,10 +404,13 @@ jobs:
           command: check ${{ inputs.deny-checks }}
 
   # eng-metrics-lab (report-only): duplication, complexity and dead code; the collector picks up the artifact.
+  # Job-level continue-on-error covers failures before any step runs (an action that cannot be
+  # resolved); the step-level ones keep the job going so the warning step below can report.
   quality:
     needs: [test]
     if: ${{ !cancelled() && inputs.quality && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
+    continue-on-error: true
     permissions:
       contents: read
       packages: read
@@ -419,8 +424,17 @@ jobs:
           path: .quality
         continue-on-error: true
       - name: Code quality (report-only)
+        id: eng-metrics
         uses: jfms7s/eng-metrics-lab/action@363c61b9bb11a3dee06d0259a2eae477403cad61 # v0.4.0 + pinned upload-artifact (main, #9)
         continue-on-error: true
+      # The step fails both on a failed ratchet and when the action itself breaks; the
+      # message says only that it failed and points at its log.
+      - if: steps.eng-metrics.outcome == 'failure'
+        name: Report a failed quality step
+        run: |
+          msg="eng-metrics-lab step failed (report-only, the run is not failed): a failed ratchet or a broken action; see the 'Code quality (report-only)' step log"
+          echo "::warning title=Code quality::$msg"
+          echo "- :warning: $msg" >> "$GITHUB_STEP_SUMMARY"
 
   # A required status check that is skipped counts as passing. `required-jobs`
   # turns "this job must run" into a failure, so flipping an input such as
