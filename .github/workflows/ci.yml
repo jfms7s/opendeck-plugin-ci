@@ -11,6 +11,7 @@ name: CI
 #   audit     RustSec advisories (cargo-audit or cargo-deny); the only job on a scheduled run
 #   quality   eng-metrics-lab report (report-only: job-level continue-on-error, so it never fails
 #             the run; a failed eng-metrics-lab step shows as a warning and a job summary line)
+#             (the `ci / quality` check itself can still show as failed: never require it)
 #   gate      fails when a job named in `required-jobs` was skipped or did not succeed (a skipped
 #             required check is green to GitHub, so an input that switches a job off would otherwise
 #             silently remove its protection)
