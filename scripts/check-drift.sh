@@ -8,8 +8,9 @@
 #                    parent of this repo's checkout)
 #   --ref            what to read in each plugin repo (default: origin/main, so a
 #                    stale or dirty working tree can't hide drift)
-#   --canonical-ref  what to read in this repo for build.mjs and pi.css (default:
-#                    origin/main; use HEAD to check a change before it is merged)
+#   --canonical-ref  what to read in this repo for build.mjs, pi.css and the
+#                    shared ci.yml and release.yml (default: origin/main; use
+#                    HEAD to check a change before it is merged)
 #   --no-fetch       skip the `git fetch` of this repo and of every plugin repo
 #                    that is done first (a failed fetch is an error, since the
 #                    comparison would be against a stale ref)
@@ -23,6 +24,15 @@
 # canonical copy (a deleted or renamed build.mjs or pi.css included, except
 # for the repos in NO_PI), when a fetch fails, or when the callers pin more
 # than one plugin-ci commit.
+#
+# It also compares each repo's release caller with its CI caller
+# (scripts/compare-callers.mjs, which needs node): every input both shared
+# workflows declare, read from --canonical-ref with its default, must have the
+# same value in .github/workflows/release.yml as in .github/workflows/ci.yml,
+# so a release runs what CI runs. It prints one line per differing input and
+# exits 1. The release's older names are mapped (CI macos-check = release
+# check-macos, aarch64 = aarch64-linux, aarch64-check = check-aarch64), and the
+# named exceptions are in compare-callers.mjs (EXCEPTIONS, and macos-test).
 set -euo pipefail
 
 # Plugin repos that legitimately have no property inspector, hence no pi.css.
@@ -99,6 +109,42 @@ if [ "$canonical_build" = missing ] || [ "$canonical_pi" = missing ]; then
 fi
 printf 'canonical  build.mjs %s  pi.css %s  (%s)\n' "$canonical_build" "$canonical_pi" "$canonical_ref"
 
+command -v node >/dev/null || { echo "node is not on PATH: it compares the release and CI callers" >&2; exit 2; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# The shared workflows' inputs and defaults come from the canonical ref too.
+for workflow in ci release; do
+	if ! git -C "$here" show "$canonical_ref:.github/workflows/$workflow.yml" >"$tmp/shared-$workflow.yml" 2>/dev/null; then
+		echo "$canonical_ref has no .github/workflows/$workflow.yml in $here" >&2
+		exit 2
+	fi
+done
+
+# The inputs where <repo>'s release caller differs from its CI caller at $ref,
+# one line each; nothing when they agree or when neither calls plugin-ci.
+caller_drift() {
+	local repo=$1 calls=$2 called=""
+	case ",$calls" in *,ci.yml@*) called=ci ;; esac
+	case ",$calls" in *,release.yml@*) called="$called release" ;; esac
+	case $called in
+	"") return 0 ;;
+	"ci release") ;;
+	*) echo "only one of the shared ci.yml and release.yml is called: the release cannot be compared with CI"; return 0 ;;
+	esac
+	local workflow
+	for workflow in ci release; do
+		if ! git -C "$repo" show "$ref:.github/workflows/$workflow.yml" >"$tmp/caller-$workflow.yml" 2>/dev/null; then
+			echo "no .github/workflows/$workflow.yml at $ref: the release cannot be compared with CI"
+			return 0
+		fi
+	done
+	local out
+	if out=$(node "$here/scripts/compare-callers.mjs" "$tmp/shared-ci.yml" "$tmp/shared-release.yml" "$tmp/caller-ci.yml" "$tmp/caller-release.yml" 2>&1); then
+		return 0
+	fi
+	echo "${out:-compare-callers.mjs failed without a message}"
+}
+
 pins=()
 for name in "${repos[@]}"; do
 	repo="$root/$name"
@@ -123,7 +169,12 @@ for name in "${repos[@]}"; do
 	else
 		calls="no reusable workflow"
 	fi
+	drift=$(caller_drift "$repo" "$calls")
+	[ -z "$drift" ] || mark=DRIFT
 	printf '%-24s build.mjs %-12s pi.css %-12s %s  [%s]\n' "$name" "$build" "$pi" "$calls" "$mark"
+	if [ -n "$drift" ]; then
+		while IFS= read -r line; do printf '%-24s   release vs ci: %s\n' "$name" "$line"; done <<<"$drift"
+	fi
 	[ "$mark" = ok ] || status=1
 done
 

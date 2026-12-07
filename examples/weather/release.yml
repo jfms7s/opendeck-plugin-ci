@@ -16,7 +16,11 @@ jobs:
       attestations: write
     uses: jfms7s/opendeck-plugin-ci/.github/workflows/release.yml@REPLACE_WITH_PLUGIN_CI_SHA # vX.Y.Z
     with:
+      # The same values as ci.yml (scripts/check-drift.sh compares them); CI's macos-check,
+      # aarch64 and aarch64-check are check-macos, aarch64-linux and check-aarch64 here.
+      # check-aarch64 starts the aarch64 binary, which CI only cross-checks (allowed).
       node-version-file: ".nvmrc"
+      pi-tests: "tests/*.test.mjs"
       audit: "cargo-deny"
       deny-checks: "advisories sources"
       check-macos: "scripts/check-binary.sh {bin} --mach-o"

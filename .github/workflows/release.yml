@@ -3,11 +3,17 @@ name: Release
 # `push: tags: ["v*"]` and calls
 # `jfms7s/opendeck-plugin-ci/.github/workflows/release.yml@<sha>` (see README.md).
 #
-# The tagged commit is verified (tag = Cargo.toml = manifest.json version, fmt,
-# clippy, tests, PI tests, advisory scan), built (Linux on Ubuntu, the Apple
-# Silicon binary on a macOS runner), and each binary is started once only if its
-# check input is set (check-x86_64, check-aarch64, check-macos); a binary with
-# no check is built, architecture-checked and shipped without ever being run.
+# The tagged commit is verified with what CI's test, macos and audit jobs run
+# (tag = Cargo.toml = manifest.json version, fmt, clippy, tests, the optional
+# aarch64-apple-darwin clippy, PI tests, test-extra, advisory scan; on macOS
+# clippy, tests, macos-extra and PI tests), since a tag can point at a commit
+# that never passed CI. The input names are CI's (except the older check-macos,
+# aarch64-linux and check-aarch64), so a release caller's `with:` repeats its CI
+# caller's; scripts/check-drift.sh fails when the two differ. The commit is then
+# built (Linux on Ubuntu, the Apple Silicon binary on a macOS runner), and each
+# binary is started once only if its check input is set (check-x86_64,
+# check-aarch64, check-macos); a binary with no check is built,
+# architecture-checked and shipped without ever being run.
 # The bundle is packaged by build.mjs into <bin>.streamDeckPlugin with
 # SHA256SUMS, attested, and attached to a *draft* GitHub release. Nothing here publishes it: the owner runs the README's
 # smoke checklist on the draft and publishes by hand. A release is never
@@ -34,8 +40,16 @@ on:
         description: Space-separated apt packages for the verify job (e.g. dbus-daemon).
         type: string
         default: ""
+      clippy-darwin:
+        description: Also clippy-check the aarch64-apple-darwin target from the Linux verify job.
+        type: boolean
+        default: false
       pi-tests:
-        description: Glob of the property-inspector tests run in verify. Empty means none.
+        description: Glob of the property-inspector tests, run with `node --test` in verify and build-macos. Empty means none.
+        type: string
+        default: ""
+      test-extra:
+        description: Extra bash run in verify after the tests (repo-specific checks), as in CI's test job.
         type: string
         default: ""
       audit:
@@ -56,9 +70,17 @@ on:
         type: string
         default: macos-15
       macos-test:
-        description: Run `cargo test` natively on macOS before building.
+        description: Run `cargo test` natively on macOS before building, as CI's macos job does.
         type: boolean
-        default: false
+        default: true
+      macos-test-args:
+        description: Extra arguments after `cargo test --locked` on macOS (e.g. "-- --show-output").
+        type: string
+        default: ""
+      macos-extra:
+        description: Extra bash run in build-macos after the tests (repo-specific checks), as in CI's macos job.
+        type: string
+        default: ""
       check-macos:
         description: "Command run on the native macOS binary (template {bin}): signature, arm64, start-up."
         type: string
@@ -95,6 +117,7 @@ jobs:
         with:
           toolchain: ${{ inputs.rust-toolchain }}
           components: rustfmt, clippy
+          targets: ${{ inputs.clippy-darwin && 'aarch64-apple-darwin' || '' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
@@ -111,6 +134,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # Type-checks the macOS code from Linux, as CI's test job does.
+      - if: inputs.clippy-darwin
+        run: cargo clippy --target aarch64-apple-darwin --all-targets --locked -- -D warnings
       - if: inputs.pi-tests != ''
         name: Property inspector tests
         env:
@@ -118,6 +144,11 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # the glob is expanded by the shell on purpose
           node --test $TESTS
+      - if: inputs.test-extra != ''
+        name: Repo-specific checks
+        env:
+          SCRIPT: ${{ inputs.test-extra }}
+        run: bash -euo pipefail -c "$SCRIPT"
       # A tag can point at a commit that never ran CI: no draft from a
       # lockfile with a known advisory.
       - if: inputs.audit == 'cargo-audit'
@@ -152,11 +183,37 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: ${{ inputs.rust-toolchain }}
+          components: clippy
           targets: aarch64-apple-darwin
-      # The macOS-only code is tested natively here: the tag's commit may
-      # never have passed CI's `macos` job.
+      - if: inputs.pi-tests != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
+          node-version-file: ${{ inputs.node-version-file }}
+      # The macOS-only code is linted and tested natively here, as in CI's
+      # `macos` job: the tag's commit may never have passed it.
+      - run: cargo clippy --all-targets --locked -- -D warnings
       - if: inputs.macos-test
-        run: cargo test --locked
+        name: Tests
+        env:
+          TEST_ARGS: ${{ inputs.macos-test-args }}
+        run: |
+          # shellcheck disable=SC2086 # extra cargo test arguments, split on purpose
+          cargo test --locked $TEST_ARGS
+      - if: inputs.macos-extra != ''
+        name: Repo-specific checks
+        # A hung macOS check (e.g. a Keychain prompt) must not hold the runner for the job's 6 hours.
+        timeout-minutes: 5
+        env:
+          SCRIPT: ${{ inputs.macos-extra }}
+        run: bash -euo pipefail -c "$SCRIPT"
+      - if: inputs.pi-tests != ''
+        name: Property inspector tests
+        env:
+          TESTS: ${{ inputs.pi-tests }}
+        run: |
+          # shellcheck disable=SC2086 # the glob is expanded by the shell on purpose
+          node --test $TESTS
       - run: cargo build --release --locked --target aarch64-apple-darwin
       - if: inputs.check-macos != ''
         name: Check it is a signed arm64 binary that starts
