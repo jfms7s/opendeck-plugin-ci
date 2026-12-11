@@ -40,7 +40,7 @@ A job that calls a reusable workflow reports each called job as `<caller job> / 
 | `ci / aarch64` | `aarch64: true` | the aarch64 Linux cross build: `cargo check`, or (with `aarch64-check`) a release build started under qemu |
 | `ci / macos` | `macos: true` (default) | native Apple Silicon: clippy, tests, PI tests, release build, `macos-check` (signature, arm64, start-up), `node build.mjs aarch64-apple-darwin` |
 | `ci / audit` | `audit` set; the only job on a scheduled run | `cargo audit` or `cargo deny check <deny-checks>` |
-| `ci / quality` | `quality: true` (default) | report-only eng-metrics-lab. The job has `continue-on-error: true`, so a failure anywhere in it (even an action that cannot be resolved) never fails the run. The `ci / quality` check itself still shows as failed (GitHub has no allowed-failure state), so never make it a required check. When the eng-metrics-lab step fails (a failed ratchet or a broken action; its log says which), a following step writes a warning annotation and a line in the job summary |
+| `ci / quality` | `quality: true` (default) | blocking eng-metrics-lab quality gate (quality-report 0.5.0): the job fails when duplication, dead code, complexity, cognitive complexity, CRAP or coverage get worse than the caller's `.quality-baseline.json`, and on pull requests also when one improved and the baseline was not lowered (the log prints the tightened JSON between `----- BEGIN .quality-baseline.json -----` and `----- END .quality-baseline.json -----`; commit it in the same PR). Callers need the `crap_threshold` and `crap_over_threshold` baseline keys to gate CRAP. A missing coverage fragment only nulls coverage |
 | `ci / gate` | PRs, pushes (not scheduled runs) | fails when a job listed in `required-jobs` was skipped or did not succeed; see "Skipped is green" |
 
 Scheduled runs (a caller `schedule:` trigger) run only `audit`. The release workflow reports `release / verify`, `release / build-linux`, `release / build-macos`, `release / package` and `release / publish`.
@@ -87,7 +87,7 @@ GitHub counts a skipped required check as passing. Every job that an input can s
 | `macos`, `macos-runner` | `true`, `macos-15` | the native macOS job |
 | `macos-test-args`, `macos-extra`, `macos-check` | empty | extra `cargo test` arguments; extra bash (its step times out after 5 minutes, e.g. a Keychain prompt); command (template `{bin}`) for the signature and start-up check |
 | `audit`, `cargo-audit-version`, `deny-checks` | empty, `0.22.2`, `advisories` | advisory scan: `cargo-audit` or `cargo-deny` |
-| `quality` | `true` | the report-only job |
+| `quality` | `true` | the blocking quality gate job |
 | `required-jobs` | empty | jobs `ci / gate` requires to have run and succeeded (see "Skipped is green") |
 
 ## `release.yml` inputs
