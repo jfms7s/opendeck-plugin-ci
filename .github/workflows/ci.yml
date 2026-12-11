@@ -403,14 +403,13 @@ jobs:
           arguments: --all-features --locked
           command: check ${{ inputs.deny-checks }}
 
-  # eng-metrics-lab (report-only): duplication, complexity and dead code; the collector picks up the artifact.
-  # Job-level continue-on-error covers failures before any step runs (an action that cannot be
-  # resolved); the step-level ones keep the job going so the warning step below can report.
+  # eng-metrics-lab quality gate: duplication, dead code, complexity, CRAP and coverage must not get
+  # worse than .quality-baseline.json (on pull requests an improvement must also lower the baseline);
+  # the collector picks up the artifact. A failed ratchet fails the job.
   quality:
     needs: [test]
     if: ${{ !cancelled() && inputs.quality && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
-    continue-on-error: true
     permissions:
       contents: read
       packages: read
@@ -423,18 +422,11 @@ jobs:
           name: coverage-fragments
           path: .quality
         continue-on-error: true
-      - name: Code quality (report-only)
+      - name: Code quality gate
         id: eng-metrics
-        uses: jfms7s/eng-metrics-lab/action@363c61b9bb11a3dee06d0259a2eae477403cad61 # v0.4.0 + pinned upload-artifact (main, #9)
-        continue-on-error: true
-      # The step fails both on a failed ratchet and when the action itself breaks; the
-      # message says only that it failed and points at its log.
-      - if: steps.eng-metrics.outcome == 'failure'
-        name: Report a failed quality step
-        run: |
-          msg="eng-metrics-lab step failed (report-only, the run is not failed): a failed ratchet or a broken action; see the 'Code quality (report-only)' step log"
-          echo "::warning title=Code quality::$msg"
-          echo "- :warning: $msg" >> "$GITHUB_STEP_SUMMARY"
+        uses: jfms7s/eng-metrics-lab/action@57f15dce9279b2d7c082883380d51f7b9eb723e4 # v0.5.0
+        with:
+          image: ghcr.io/jfms7s/quality-report:0.5.0@sha256:e71936c03ba63e7df2dc59178ce4cc351d95b58eecba936d5aaacb5ac4f93779
 
   # A required status check that is skipped counts as passing. `required-jobs`
   # turns "this job must run" into a failure, so flipping an input such as
