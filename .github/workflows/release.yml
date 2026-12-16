@@ -15,10 +15,10 @@ name: Release
 # check-aarch64, check-macos); a binary with no check is built,
 # architecture-checked and shipped without ever being run.
 # The bundle is packaged by build.mjs into <bin>.streamDeckPlugin with
-# SHA256SUMS, attested, and attached to a *draft* GitHub release. Nothing here publishes it: the owner runs the README's
-# smoke checklist on the draft and publishes by hand. A release is never
-# visible without its asset, and the only job with a write token runs no
-# project code.
+# SHA256SUMS, attested, and attached to a *draft* GitHub release. Nothing here
+# publishes it: the owner runs the README's smoke checklist on the draft and
+# publishes by hand. A release is never visible without its asset, and the only
+# job with a write token runs no project code.
 #
 # Jobs (a caller job named `release` reports them as `release / <job>`):
 #   verify -> build-linux, build-macos -> package -> publish

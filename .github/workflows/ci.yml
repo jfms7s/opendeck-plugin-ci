@@ -261,8 +261,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --all-targets --locked
 
-  # The same check on macOS, as its own job rather than a matrix leg: a matrix
-  # would rename the `msrv` check that a ruleset requires.
+  # Its own job, not a matrix leg of `msrv` (a matrix would rename the required check).
   msrv-macos:
     if: github.event_name != 'schedule' && inputs.msrv != '' && inputs.msrv-macos
     runs-on: ${{ inputs.macos-runner }}
