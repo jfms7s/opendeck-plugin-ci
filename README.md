@@ -12,6 +12,8 @@ Shared scaffolding for the `opendeck-*` plugin repos (`-claude-usage`, `-focus-l
 | `examples/<repo>/{ci,release,mutation}.yml` | The caller workflows for each plugin repo, ready to copy (replace `REPLACE_WITH_PLUGIN_CI_SHA`). |
 | `examples/dependabot.yml` | The `dependabot.yml` for a plugin repo (cargo and github-actions, monthly, grouped). |
 | `.github/workflows/check.yml` | This repo's own checks on push and PR: `scripts/lint.sh` (actionlint, shellcheck) and the `build.mjs` self test. |
+| `.github/workflows/toolchain-check.yml` | Monthly (and `workflow_dispatch`): runs `scripts/toolchain-check.sh --issue`, which opens one issue here when Rust stable has moved past the `rust-toolchain` default. |
+| `scripts/toolchain-check.sh` | Compares the `rust-toolchain` default (equal in `ci.yml`, `release.yml` and `mutation.yml`) with the latest stable; `--issue` opens or updates the issue with `gh`. |
 | `scripts/check-drift.sh` | Compares every plugin repo with the canonical files, and each repo's release caller with its CI caller. |
 | `scripts/compare-callers.mjs` | The release-vs-CI caller comparison `check-drift.sh` runs (dependency-free Node, with its own small YAML reader). |
 | `scripts/lint.sh` | actionlint (workflows and the example callers) and shellcheck, with the tools on `PATH`. |
@@ -47,7 +49,7 @@ Scheduled runs (a caller `schedule:` trigger) run only `audit`. The release work
 
 The caller job must grant `contents: read` and `packages: read` (the quality job reads a package), and the release caller job `contents: write`, `id-token: write`, `attestations: write`; the called jobs each request only what they need, and only `publish` writes.
 
-Every action is pinned by commit SHA with a `# vX.Y.Z` comment that Dependabot can bump (`dtolnay/rust-toolchain` has only a moving `v1` tag, so that is the comment), and every job runs on `ubuntu-24.04` or the `macos-runner`. Tools are pinned by version, not by hash: `cargo-audit` and `cargo-llvm-cov` (inputs, installed from crates.io or `taiki-e/install-action`), `cargo-deny` (fixed by the SHA of `cargo-deny-action`, which has no version input), and the Rust toolchain. `check.yml` downloads actionlint and shellcheck at a pinned version and verifies their sha256; bump those by hand.
+Every action is pinned by commit SHA with a `# vX.Y.Z` comment that Dependabot can bump (`dtolnay/rust-toolchain` has only a moving `v1` tag, so that is the comment), and every job runs on `ubuntu-24.04` or the `macos-runner`. Tools are pinned by version, not by hash: `cargo-audit` and `cargo-llvm-cov` (inputs, installed from crates.io or `taiki-e/install-action`), `cargo-deny` (fixed by the SHA of `cargo-deny-action`, which has no version input), and the Rust toolchain (`toolchain-check.yml` opens an issue when stable moves past it; to bump it, set the three defaults and the input tables below, lint and test every plugin on the new version, then move each plugin's pin). `check.yml` downloads actionlint and shellcheck at a pinned version and verifies their sha256; bump those by hand.
 
 ## Skipped is green
 
@@ -71,7 +73,7 @@ GitHub counts a skipped required check as passing. Every job that an input can s
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `rust-toolchain` | `1.98.1` | toolchain for fmt, clippy, tests and builds |
+| `rust-toolchain` | `1.100.1` | toolchain for fmt, clippy, tests and builds |
 | `rust-cache` | `true` | `Swatinem/rust-cache` in the CI jobs (never in the release) |
 | `node-version`, `node-version-file` | `24`, empty | Node for `build.mjs` and PI tests; the file (e.g. `.nvmrc`) wins when set |
 | `apt-packages` | empty | apt packages for the `test` job (`dbus-daemon`) |
@@ -148,7 +150,7 @@ Each plugin keeps its cargo-mutants settings (`timeout_multiplier`, `exclude_glo
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `rust-toolchain` | `1.98.1` | as in CI |
+| `rust-toolchain` | `1.100.1` | as in CI |
 | `cargo-mutants-version` | `27.1.0` | installed with `taiki-e/install-action` |
 | `apt-packages` | empty | apt packages the tests need (`dbus-daemon`) |
 | `threshold` | `0` | lowest passing score for the full run; the PR job never fails on it |

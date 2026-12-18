@@ -17,7 +17,7 @@ on:
       rust-toolchain:
         description: Rust toolchain for the mutation builds. Keep it equal to the caller's CI.
         type: string
-        default: "1.98.1"
+        default: "1.100.1"
       cargo-mutants-version:
         type: string
         default: "27.1.0"
