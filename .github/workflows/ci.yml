@@ -21,7 +21,7 @@ on:
       rust-toolchain:
         description: Rust toolchain for fmt, clippy, tests and builds. Bump it deliberately.
         type: string
-        default: "1.98.1"
+        default: "1.100.1"
       rust-cache:
         description: Use Swatinem/rust-cache in the CI jobs (the release workflow never caches).
         type: boolean
