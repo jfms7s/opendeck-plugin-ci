@@ -23,7 +23,6 @@ jobs:
     with:
       # The jobs the ruleset requires: fails if an input above switches one off (skipped counts as green).
       required-jobs: "test msrv macos msrv-macos bundle"
-      rust-cache: false
       clippy-darwin: true
       pi-tests: "tests/*.test.mjs"
       bundle-lto: ""
