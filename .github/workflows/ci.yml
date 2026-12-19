@@ -389,10 +389,11 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: ${{ inputs.rust-toolchain }}
+      # A prebuilt, checksum-verified binary instead of a source build on every run.
       - if: inputs.audit == 'cargo-audit'
-        env:
-          VERSION: ${{ inputs.cargo-audit-version }}
-        run: cargo install cargo-audit --locked --version "$VERSION"
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-audit@${{ inputs.cargo-audit-version }}
       - if: inputs.audit == 'cargo-audit'
         run: cargo audit
       # The action has no version input: its commit pins cargo-deny (0.20.2 at this pin).
