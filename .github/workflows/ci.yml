@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ inputs.rust-toolchain }}
           components: ${{ inputs.coverage && 'rustfmt, clippy, llvm-tools-preview' || 'rustfmt, clippy' }}
@@ -155,14 +155,14 @@ jobs:
           # shellcheck disable=SC2086 # a list of packages on purpose
           sudo apt-get update && sudo apt-get install -y $PACKAGES
       - if: inputs.pi-tests != ''
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
           node-version-file: ${{ inputs.node-version-file }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - if: inputs.coverage
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-llvm-cov@${{ inputs.cargo-llvm-cov-version }}
       # Replaces `cargo test`: the same tests, instrumented. The fragment waits in
@@ -214,7 +214,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ inputs.rust-toolchain }}
           targets: ${{ inputs.bundle-target }}
@@ -231,7 +231,7 @@ jobs:
             export CARGO_PROFILE_RELEASE_LTO="$LTO" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
           fi
           cargo build --release --locked --target "$TARGET"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
           node-version-file: ${{ inputs.node-version-file }}
@@ -254,7 +254,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ inputs.msrv }}
       - if: inputs.rust-cache
@@ -271,7 +271,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ inputs.msrv }}
       - if: inputs.rust-cache
@@ -289,7 +289,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ inputs.rust-toolchain }}
           targets: aarch64-unknown-linux-gnu
@@ -329,14 +329,14 @@ jobs:
       # The [package] name is the first `name =` line in Cargo.toml.
       - name: Binary name from Cargo.toml
         run: echo "BIN=$(sed -n 's/^name = "\(.*\)"/\1/p' Cargo.toml | head -n1)" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ inputs.rust-toolchain }}
           components: clippy
           targets: aarch64-apple-darwin
       - if: inputs.rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
           node-version-file: ${{ inputs.node-version-file }}
@@ -386,12 +386,12 @@ jobs:
         with:
           persist-credentials: false
       - if: inputs.audit == 'cargo-audit'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ inputs.rust-toolchain }}
       # A prebuilt, checksum-verified binary instead of a source build on every run.
       - if: inputs.audit == 'cargo-audit'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-audit@${{ inputs.cargo-audit-version }}
       - if: inputs.audit == 'cargo-audit'
@@ -424,7 +424,7 @@ jobs:
         continue-on-error: true
       - name: Code quality gate
         id: eng-metrics
-        uses: jfms7s/eng-metrics-lab/action@57f15dce9279b2d7c082883380d51f7b9eb723e4 # v0.5.0
+        uses: jfms7s/eng-metrics-lab/action@daf4ae12ca5c63dbe1197bac3138e0fb83fd8508 # v0.8.1
         with:
           image: ghcr.io/jfms7s/quality-report:0.5.0@sha256:e71936c03ba63e7df2dc59178ce4cc351d95b58eecba936d5aaacb5ac4f93779
 
